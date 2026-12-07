@@ -1,4 +1,8 @@
-# CallaTune
+<p align="center">
+  <img src="icon/CallaTuneLogo.png" alt="CallaTune logo" width="320" />
+</p>
+
+<h1 align="center">CallaTune</h1>
 
 A fast, Spotify-style desktop music player for your **local** library. Built with Tauri v2 (Rust) and React 19 / TypeScript / Tailwind v4.
 
