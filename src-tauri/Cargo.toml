@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "A fast, local desktop music player"
 authors = ["CallaTune contributors"]
 edition = "2024"
+license = "MIT"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 

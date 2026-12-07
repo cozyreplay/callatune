@@ -1,6 +1,7 @@
 {
   "name": "callatune",
   "private": true,
+  "license": "MIT",
   "description": "A fast, local desktop music player",
   "version": "0.1.0",
   "type": "module",

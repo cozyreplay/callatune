@@ -39,3 +39,7 @@ git tag v0.1.0 && git push origin v0.1.0
 ```
 
 The `Release` workflow builds all platforms and attaches installers to a draft GitHub release.
+
+## License
+
+[MIT](LICENSE)
