@@ -168,6 +168,17 @@ pub fn split_artists(raw_artist: &str, title: &str, rules: &SplitRules, feat_tag
     out
 }
 
+/// Whether `name` is the album artist, or one of them when the album-artist tag lists several.
+pub fn is_album_artist(album_artist: &str, name: &str, rules: &SplitRules) -> bool {
+    let name = name.to_lowercase();
+    let matches = |s: &str| s.trim().to_lowercase() == name;
+    matches(album_artist) || split_all(album_artist, &rules.separators, &rules.exceptions).iter().any(|p| matches(p))
+}
+
+pub fn read_split_rules(conn: &Connection) -> rusqlite::Result<SplitRules> {
+    Ok(SplitRules::from_settings(&read_settings(conn)?))
+}
+
 /// Re-derive `track_artists` and each track's effective `album_artist` for the whole library.
 /// Album artist = the album-artist tag if present, else the track's primary artist, so a
 /// "(feat. X)" track stays in its album.
@@ -274,6 +285,16 @@ mod tests {
         assert_eq!(split_artists("Main", "Song (With Guest)", &r, &ft), ["Main", "Guest"]);
         assert_eq!(split_artists("Main", "Song (withdrawn)", &r, &ft), ["Main"]);
         assert_eq!(split_artists("Main", "ft. Guest", &r, &ft), ["Main"]);
+    }
+
+    #[test]
+    fn album_artist_ownership() {
+        let (r, _) = defaults();
+        assert!(is_album_artist("Main", "main", &r));
+        assert!(is_album_artist("Main; Other", "Other", &r));
+        assert!(is_album_artist("Tyler, The Creator", "Tyler, The Creator", &r));
+        assert!(!is_album_artist("Main", "Guest", &r));
+        assert!(!is_album_artist("Various Artists", "Guest", &r));
     }
 
     #[test]

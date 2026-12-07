@@ -59,7 +59,7 @@ export default function Artist({ artist }: { artist: string }) {
   if (!data) {
     return loading ? null : <NotFound what="Artist" error={error} />;
   }
-  const { summary, albums, topTracks, allTracks } = data;
+  const { summary, albums, featuredOn, topTracks, allTracks } = data;
   // With few songs the "Popular" list would just repeat the full list below it.
   const showPopular = allTracks.length > POPULAR_COUNT;
 
@@ -146,7 +146,18 @@ export default function Artist({ artist }: { artist: string }) {
           <h3 className="mb-3 text-2xl font-bold">Discography</h3>
           <div className={CARD_GRID}>
             {albums.map((a) => (
-              <AlbumCard key={a.album} album={a} showArtist={false} />
+              <AlbumCard key={`${a.album}\0${a.artist}`} album={a} showArtist={false} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {featuredOn.length > 0 && (
+        <section className="px-6 pb-6">
+          <h3 className="mb-3 text-2xl font-bold">Featured On</h3>
+          <div className={CARD_GRID}>
+            {featuredOn.map((a) => (
+              <AlbumCard key={`${a.album}\0${a.artist}`} album={a} />
             ))}
           </div>
         </section>

@@ -1,6 +1,7 @@
 //! Read-only browse queries: artists, albums, track details and search.
 //! Artists and albums are derived from `tracks` (no separate tables).
 
+use super::artists::{is_album_artist, read_split_rules};
 use super::{map_track, Db, Track, TRACK_SELECT};
 use rusqlite::{params, OptionalExtension, Row};
 use serde::Serialize;
@@ -38,7 +39,10 @@ pub struct AlbumSummary {
 #[serde(rename_all = "camelCase")]
 pub struct ArtistDetail {
     pub summary: ArtistSummary,
+    /// Albums where this artist is (one of) the album artist(s).
     pub albums: Vec<AlbumSummary>,
+    /// Other artists' albums that this artist appears on.
+    pub featured_on: Vec<AlbumSummary>,
     pub top_tracks: Vec<Track>,
     pub all_tracks: Vec<Track>,
 }
@@ -155,9 +159,9 @@ impl Db {
         let summary = conn
             .query_row(&format!("{ARTIST_SELECT} WHERE a.artist = ?1 GROUP BY a.artist"), [name], map_artist)
             .optional()?;
-        let Some(summary) = summary else { return Ok(None) };
+        let Some(mut summary) = summary else { return Ok(None) };
 
-        let albums = {
+        let appears_on = {
             let mut stmt = conn.prepare(&format!(
                 "{ALBUM_SELECT}
                  WHERE t.id IN (SELECT track_id FROM track_artists WHERE artist = ?1)
@@ -167,6 +171,11 @@ impl Db {
             let rows = stmt.query_map([name], map_album)?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
+        let rules = read_split_rules(&conn)?;
+        let (albums, featured_on): (Vec<_>, Vec<_>) =
+            appears_on.into_iter().partition(|a| is_album_artist(&a.artist, &summary.name, &rules));
+        // The header's album count matches the discography, not every album they appear on.
+        summary.album_count = albums.len() as i64;
 
         // Most-played first; unplayed tracks fall back to most recently added.
         let top_tracks = {
@@ -191,7 +200,7 @@ impl Db {
             rows.collect::<Result<Vec<_>, _>>()?
         };
 
-        Ok(Some(ArtistDetail { summary, albums, top_tracks, all_tracks }))
+        Ok(Some(ArtistDetail { summary, albums, featured_on, top_tracks, all_tracks }))
     }
 
     pub fn album_detail(&self, album: &str, artist: &str) -> rusqlite::Result<Option<AlbumDetail>> {

@@ -124,7 +124,10 @@ export interface AlbumSummary {
 
 export interface ArtistDetail {
   summary: ArtistSummary;
+  /** Albums where this artist is (one of) the album artist(s). */
   albums: AlbumSummary[];
+  /** Other artists' albums that this artist appears on. */
+  featuredOn: AlbumSummary[];
   topTracks: Track[];
   allTracks: Track[];
 }
