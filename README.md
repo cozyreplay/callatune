@@ -6,6 +6,20 @@
 
 A fast, Spotify-style desktop music player for your **local** library. Built with Tauri v2 (Rust) and React 19 / TypeScript / Tailwind v4.
 
+## Screenshots
+
+![Home view with genre browsing and the Now Playing panel](screenshots/Screenshot%202026-12-07%20020357.png)
+
+| Synced lyrics | Album library |
+| :---: | :---: |
+| ![Synced lyrics view](screenshots/Screenshot%202026-12-07%20020521.png) | ![Album grid in the library](screenshots/Screenshot%202026-12-07%20020608.png) |
+| **Artist page** | **Artist page with banner** |
+| ![Artist page with a circular avatar](screenshots/Screenshot%202026-12-07%20020739.png) | ![Artist page with a banner header](screenshots/Screenshot%202026-12-07%20021034.png) |
+| **Album page** | **Song details** |
+| ![Album page with its track list](screenshots/Screenshot%202026-12-07%20020457.png) | ![Song details page](screenshots/Screenshot%202026-12-07%20020410.png) |
+| **Artist's popular songs** | **Classic light theme** |
+| ![Artist page listing popular songs](screenshots/Screenshot%202026-12-07%20020433.png) | ![Theme settings in the Classic light theme](screenshots/Screenshot%202026-12-07%20020620.png) |
+
 ## Features
 
 - Folder scanning with tag and embedded cover-art reading
