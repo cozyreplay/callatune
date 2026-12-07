@@ -1,0 +1,205 @@
+@import "tailwindcss";
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: #121212;
+  color: #fff;
+}
+
+/* Scrollbars: invisible until you hover the scrolling area, then just a slim gray thumb. */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+  background: transparent;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 4px;
+}
+:hover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.25);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.4);
+}
+
+/* Text dragging modes, see lib/textDrag.ts. */
+html.drag-text body {
+  user-select: none;
+}
+
+html.drag-text :is(input, textarea),
+html.select-text :is(body, button) {
+  user-select: text;
+}
+
+/* One cursor for the whole drag, whatever it passes over. */
+html.dragging * {
+  cursor: default !important;
+}
+
+html.dragging.drag-blocked * {
+  cursor: not-allowed !important;
+}
+
+/* The label that follows the cursor (positioned by lib/textDrag.ts). */
+.drag-pill {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100;
+  pointer-events: none;
+  user-select: none;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.5);
+  max-width: 20rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-radius: 0.375rem;
+  background: #2a2a2a;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  color: #fff;
+}
+
+/* ------------------------------------------------------------------------------------------------
+   Themes. html[data-theme] is "gemstone" (rounded, Spotify-style) or "classic" (flat, WPF-style);
+   html[data-mode] is "dark" or "light". Colours work by remapping Tailwind's colour and radius
+   variables, so every existing class re-colours without touching views.
+   ------------------------------------------------------------------------------------------------ */
+
+/* Classic shape, in either mode: square corners, Segoe UI. */
+html[data-theme="classic"] {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  /* WPF accent blue instead of green. */
+  --color-green-400: #3a96dd;
+  --color-green-500: #0078d7;
+  --color-green-600: #005a9e;
+  --color-emerald-400: #3a96dd;
+  --color-emerald-500: #0078d7;
+  --color-sky-400: #0078d7;
+}
+
+/* Every light variant: dark-on-light, white text becomes ink, black surfaces become window grey. */
+html[data-mode="light"] {
+  color-scheme: light;
+  --ct-window: #f0f0f0;
+  --ct-border: #cfcfcf;
+  --color-white: #1a1a1a;
+  --color-black: #f0f0f0;
+  --color-neutral-950: #f5f5f5;
+  --color-neutral-900: #ffffff;
+  --color-neutral-800: #ececec;
+  --color-neutral-700: #cfcfcf;
+  --color-neutral-600: #b4b4b4;
+  --color-neutral-500: #7a7a7a;
+  --color-neutral-400: #5c5c5c;
+  --color-neutral-300: #3f3f3f;
+  --color-neutral-200: #2a2a2a;
+  --color-red-400: #c42b1c;
+}
+
+html[data-mode="light"] body {
+  background: var(--ct-window);
+  color: #1a1a1a;
+}
+
+html[data-theme="classic"][data-mode="light"] {
+  --color-emerald-800: #99c9ef;
+  --color-emerald-900: #cce4f7;
+}
+
+/* Classic dark: Visual Studio-style greys with the WPF blue. */
+html[data-theme="classic"][data-mode="dark"] {
+  --ct-window: #1e1e1e;
+  --ct-border: #3f3f46;
+  --color-black: #1e1e1e;
+  --color-neutral-950: #1a1a1a;
+  --color-neutral-900: #252526;
+  --color-neutral-800: #333337;
+  --color-neutral-700: #3f3f46;
+  --color-emerald-800: #0e4a7a;
+  --color-emerald-900: #0a3355;
+}
+
+html[data-theme="classic"][data-mode="dark"] body {
+  background: var(--ct-window);
+}
+
+/* Every pill / circle becomes a plain rectangle in Classic (artist photos stay round). */
+html[data-theme="classic"] .rounded-full:not(img) {
+  border-radius: 2px;
+}
+
+/* Classic panels get a hairline border like WPF group boxes. */
+html[data-theme="classic"] nav > .bg-neutral-900,
+html[data-theme="classic"] main,
+html[data-theme="classic"] .theme-menu {
+  outline: 1px solid var(--ct-border);
+  outline-offset: -1px;
+}
+
+html[data-theme="classic"] main {
+  background: var(--color-neutral-900);
+}
+
+html[data-theme="classic"] button.bg-white:hover,
+html[data-theme="classic"] button.bg-green-500:hover {
+  background: #005a9e;
+}
+
+/* Light variants: dark scrollbar thumbs (the default ones are white-on-dark). */
+html[data-mode="light"] :hover::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.3);
+}
+html[data-mode="light"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+/* Classic: always-visible, boxy scrollbars. */
+html[data-theme="classic"] ::-webkit-scrollbar {
+  width: 14px;
+  height: 14px;
+  background: var(--ct-window);
+}
+html[data-theme="classic"] ::-webkit-scrollbar-track,
+html[data-theme="classic"] ::-webkit-scrollbar-corner {
+  background: var(--ct-window);
+}
+html[data-theme="classic"] ::-webkit-scrollbar-thumb,
+html[data-theme="classic"] :hover::-webkit-scrollbar-thumb {
+  background: #8a8a8a;
+  border-radius: 0;
+  border: 3px solid var(--ct-window);
+}
+html[data-theme="classic"] ::-webkit-scrollbar-thumb:hover {
+  background: #6a6a6a;
+}
+
+html[data-mode="light"] .drag-pill {
+  background: #ffffff;
+  color: #1a1a1a;
+  outline: 1px solid #adadad;
+  box-shadow: 2px 2px 6px rgb(0 0 0 / 0.25);
+}
+html[data-theme="classic"] .drag-pill {
+  border-radius: 0;
+}
