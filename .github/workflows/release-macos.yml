@@ -1,0 +1,81 @@
+# Builds only the macOS installer for an existing tag and adds it to that tag's draft release.
+# Use it when the macOS job of the Release workflow fails to get a runner.
+name: Release (macOS only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build, for example v0.1.1
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ inputs.tag }}
+          # Keep these notes the same as in release.yml: they are written into latest.json.
+          releaseName: "CallaTune ${{ inputs.tag }} - Major Update"
+          releaseBody: |
+            CallaTune 0.1.1 is a major update: a round of Linux fixes, a built-in updater, and more.
+
+            Note for 0.1.0 users: that version has no updater, so download and install this one by hand. Later versions can be installed from inside the app.
+
+            New
+
+            - Updater: CallaTune checks GitHub for new versions and installs them when you choose Update Now.
+            - Settings has a Check for updates button and a switch to turn automatic checks off.
+            - Certifications: Gold, Platinum, Multi-Platinum and Diamond badges for the songs and albums you play most.
+            - Developer Mode, a hidden testing aid.
+
+            Linux
+
+            - Faster rendering, especially with NVIDIA graphics.
+            - The mini player can stay on top in the corner under Wayland.
+            - Left-clicking the tray icon opens the app.
+            - The desktop media widget shows the right position, and its volume, raise and quit controls work.
+            - "Open CallaTune" brings the window to the front.
+            - File pickers show files with uppercase extensions.
+
+            Library and playback
+
+            - Rescanning with an unmounted drive or an unreadable file no longer removes songs, play history or playlist entries.
+            - Opus files now play.
+            - Symlinked songs and folders are scanned.
+            - Playback recovers when the audio device is lost.
+            - Opening CallaTune again shows the running app instead of starting a second copy.
+
+            Text dragging
+
+            - With Spotify-style dragging turned off, selecting text no longer turns into a drag.
+          releaseDraft: true
+          prerelease: false
+          args: --target universal-apple-darwin --config src-tauri/tauri.release.conf.json
