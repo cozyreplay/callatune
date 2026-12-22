@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { Track } from "../lib/api";
 import { useNav } from "../lib/nav";
 import { usePlayback } from "../lib/playback";
+import { useSettings } from "../lib/settings";
 import PlaylistPicker from "./PlaylistPicker";
 
 interface Props {
@@ -12,12 +13,15 @@ interface Props {
   onClose: () => void;
   /** Present only inside a playlist. */
   onRemove?: () => void;
+  /** Developer mode: asks the owner to open the "Inflate plays" dialog for this track. */
+  onInflate?: () => void;
 }
 
 const item = "block w-full px-3 py-2 text-left text-sm text-neutral-200 hover:bg-white/10";
 
-export default function TrackContextMenu({ track, x, y, onClose, onRemove }: Props) {
+export default function TrackContextMenu({ track, x, y, onClose, onRemove, onInflate }: Props) {
   const pb = usePlayback();
+  const { developerMode } = useSettings().settings;
   const { navigate } = useNav();
   const ref = useRef<HTMLDivElement>(null);
   const [picking, setPicking] = useState(false);
@@ -106,6 +110,14 @@ export default function TrackContextMenu({ track, x, y, onClose, onRemove }: Pro
           <button className={item} onClick={run(() => navigate({ name: "song", id: track.id }))}>
             Song details
           </button>
+          {developerMode && onInflate && (
+            <>
+              <div className="my-1 border-t border-neutral-700" />
+              <button className={item} onClick={run(onInflate)}>
+                Inflate plays…
+              </button>
+            </>
+          )}
         </>
       )}
     </div>,

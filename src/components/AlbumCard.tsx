@@ -1,5 +1,6 @@
 import type { AlbumSummary } from "../lib/api";
 import { useNav } from "../lib/nav";
+import { CertBadge } from "../lib/certifications";
 import CoverArt from "./CoverArt";
 
 /** Responsive grid for card collections. */
@@ -10,9 +11,11 @@ interface Props {
   showArtist?: boolean;
   /** Extra line under the subtitle, e.g. a chart position. */
   detail?: string;
+  /** All-time track listens; shows a certification badge when high enough. */
+  totalPlays?: number;
 }
 
-export default function AlbumCard({ album, showArtist = true, detail }: Props) {
+export default function AlbumCard({ album, showArtist = true, detail, totalPlays }: Props) {
   const { navigate } = useNav();
   return (
     <button
@@ -28,6 +31,9 @@ export default function AlbumCard({ album, showArtist = true, detail }: Props) {
           {showArtist ? album.artist : `${album.trackCount} song${album.trackCount === 1 ? "" : "s"}`}
         </div>
         {detail && <div className="mt-1 truncate text-xs font-bold text-green-500">{detail}</div>}
+        {totalPlays !== undefined && (
+          <CertBadge kind="album" plays={totalPlays} trackCount={album.trackCount} className="mt-1.5" />
+        )}
       </div>
     </button>
   );

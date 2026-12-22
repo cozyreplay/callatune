@@ -10,6 +10,8 @@ use serde::Serialize;
 pub struct ChartTrack {
     pub track: Track,
     pub plays: i64,
+    /// Listens across all time (certifications ignore the chart range).
+    pub total_plays: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -24,6 +26,8 @@ pub struct ChartArtist {
 pub struct ChartAlbum {
     pub album: AlbumSummary,
     pub plays: i64,
+    /// Track listens on the album across all time.
+    pub total_plays: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -51,11 +55,12 @@ impl Db {
         let limit = limit as i64;
 
         let tracks = {
-            // Track columns, then the listen count as the last column.
+            // Track columns, then the range's listen count and the all-time count.
             let mut stmt = conn.prepare(concat!(
                 "SELECT ",
                 track_cols!(),
-                ", COUNT(p.id) FROM tracks t JOIN play_history p ON p.track_id = t.id
+                ", COUNT(p.id), (SELECT COUNT(*) FROM play_history a WHERE a.track_id = t.id)
+                 FROM tracks t JOIN play_history p ON p.track_id = t.id
                  WHERE p.played_at >= ?1
                  GROUP BY t.id
                  ORDER BY COUNT(p.id) DESC, SUM(p.listened_ms) DESC, MAX(p.played_at) DESC, t.id
@@ -63,7 +68,7 @@ impl Db {
             ))?;
             let rows = stmt.query_map(params![since, limit], |r| {
                 let n = r.as_ref().column_count();
-                Ok(ChartTrack { track: map_track_at(r, 0)?, plays: r.get(n - 1)? })
+                Ok(ChartTrack { track: map_track_at(r, 0)?, plays: r.get(n - 2)?, total_plays: r.get(n - 1)? })
             })?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
@@ -110,12 +115,14 @@ impl Db {
         let albums = {
             let mut counted = Vec::with_capacity(albums.len());
             let mut stmt = conn.prepare(
-                "SELECT COUNT(*) FROM play_history p JOIN tracks x ON x.id = p.track_id
-                 WHERE p.played_at >= ?3 AND x.album = ?1 AND x.album_artist = ?2",
+                "SELECT COUNT(CASE WHEN p.played_at >= ?3 THEN 1 END), COUNT(*)
+                 FROM play_history p JOIN tracks x ON x.id = p.track_id
+                 WHERE x.album = ?1 AND x.album_artist = ?2",
             )?;
             for a in albums {
-                let plays = stmt.query_row(params![a.album, a.artist, since], |r| r.get(0))?;
-                counted.push(ChartAlbum { album: a, plays });
+                let (plays, total_plays) =
+                    stmt.query_row(params![a.album, a.artist, since], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                counted.push(ChartAlbum { album: a, plays, total_plays });
             }
             counted
         };
@@ -130,5 +137,16 @@ impl Db {
         )?;
 
         Ok(Charts { tracks, artists, albums, summary })
+    }
+
+    /// Track listens on an album across all time.
+    pub fn album_plays(&self, album: &str, artist: &str) -> rusqlite::Result<i64> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT COUNT(*) FROM play_history p JOIN tracks x ON x.id = p.track_id
+             WHERE x.album = ?1 AND x.album_artist = ?2",
+            params![album, artist],
+            |r| r.get(0),
+        )
     }
 }

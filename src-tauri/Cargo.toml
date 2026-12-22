@@ -1,10 +1,9 @@
 [package]
 name = "callatune"
-version = "0.1.0"
-description = "A fast, local desktop music player"
-authors = ["CallaTune contributors"]
+version = "0.1.1"
+description = "A Tauri App"
+authors = ["you"]
 edition = "2024"
-license = "MIT"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -25,13 +24,30 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "symphonia-all"] }
 lofty = "0.25.5"
+# Opus playback, which rodio lacks. Builds libopus from source, so it needs CMake.
+symphonia = { version = "0.5.5", default-features = false, features = ["ogg"] }
+symphonia-adapter-libopus = "0.2.9"
 walkdir = "2.5.1"
 souvlaki = "0.9.3"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 tauri-plugin-dialog = "2.8.4"
+tauri-plugin-single-instance = "2"
 ureq = "3"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 
+
+# The Linux tray icon (Tauri's own reports no clicks there).
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.9", features = ["blocking"] }
+# The mini player on Wayland: tauri's own GTK, plus libgtk-layer-shell loaded at run time.
+gtk = "0.18"
+libloading = "0.7"
+
+# Local copy with a one-line timing fix for Linux; see vendor/souvlaki/src/platform/mpris/dbus/controls.rs.
+[patch.crates-io]
+souvlaki = { path = "vendor/souvlaki" }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

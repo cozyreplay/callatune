@@ -33,6 +33,22 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Mutex;
 
+/// True only if the file at `path` certainly no longer exists. Errors such as "permission denied"
+/// don't count. Neither does a file whose closest remaining folder (up to `root`) is empty, which
+/// is what an unmounted drive's mount point looks like.
+fn is_confirmed_gone(path: &Path, root: &Path) -> bool {
+    let is_missing = |p: &Path| {
+        matches!(p.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    };
+    if !is_missing(path) {
+        return false;
+    }
+    let Some(dir) = path.ancestors().skip(1).find(|a| !is_missing(a)) else {
+        return false;
+    };
+    dir.starts_with(root) && std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some())
+}
+
 #[derive(Debug, Clone)]
 pub struct NewTrack {
     pub path: String,
@@ -363,32 +379,54 @@ impl Db {
         Ok(removed)
     }
 
-    /// Delete tracks under `folder` whose files were not seen in the latest scan
-    /// (`keep` holds the paths that were). Returns the number removed.
-    pub fn prune_missing(&self, folder: &str, keep: &HashSet<&str>) -> rusqlite::Result<usize> {
+    /// Delete tracks under `folder` whose files are confirmed gone. `seen` holds the paths the
+    /// latest scan read. Anything doubtful is kept, since removing a track also removes its play
+    /// history and playlist entries. Returns `(removed, kept)`, where `kept` counts the tracks
+    /// that were not seen but were not removed either.
+    pub fn prune_missing(&self, folder: &str, seen: &HashSet<&str>) -> rusqlite::Result<(usize, usize)> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
         let prefix = folder_prefix(folder);
-        let stale: Vec<i64> = {
+        let unseen: Vec<(i64, String)> = {
             let mut stmt = tx.prepare("SELECT id, path FROM tracks WHERE substr(path, 1, length(?1)) = ?1")?;
             let rows = stmt.query_map([&prefix], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
-            let mut ids = Vec::new();
-            for row in rows {
-                let (id, path) = row?;
-                if !keep.contains(path.as_str()) {
-                    ids.push(id);
-                }
-            }
-            ids
+            rows.filter(|row| !matches!(row, Ok((_, path)) if seen.contains(path.as_str())))
+                .collect::<Result<_, _>>()?
         };
-        for id in &stale {
-            tx.execute("DELETE FROM play_history WHERE track_id = ?1", [id])?;
-            tx.execute("DELETE FROM playlist_tracks WHERE track_id = ?1", [id])?;
-            tx.execute("DELETE FROM tracks WHERE id = ?1", [id])?;
-            tx.execute("DELETE FROM track_artists WHERE track_id = ?1", [id])?;
+        let mut removed = 0;
+        // A scan that read nothing at all is more likely a drive that isn't mounted.
+        if !seen.is_empty() {
+            for (id, path) in &unseen {
+                if !is_confirmed_gone(Path::new(path), Path::new(folder)) {
+                    continue;
+                }
+                tx.execute("DELETE FROM play_history WHERE track_id = ?1", [id])?;
+                tx.execute("DELETE FROM playlist_tracks WHERE track_id = ?1", [id])?;
+                tx.execute("DELETE FROM tracks WHERE id = ?1", [id])?;
+                tx.execute("DELETE FROM track_artists WHERE track_id = ?1", [id])?;
+                removed += 1;
+            }
         }
         tx.commit()?;
-        Ok(stale.len())
+        Ok((removed, unseen.len() - removed))
+    }
+
+    /// Developer mode: adds `count` full listens of a track to the history. Returns how many were added.
+    pub fn inflate_plays(&self, track_id: i64, count: u32, played_at: i64) -> rusqlite::Result<usize> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let mut added = 0;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO play_history (track_id, played_at, listened_ms)
+                 SELECT id, ?2, duration_ms FROM tracks WHERE id = ?1",
+            )?;
+            for _ in 0..count {
+                added += stmt.execute(params![track_id, played_at])?;
+            }
+        }
+        tx.commit()?;
+        Ok(added)
     }
 
     /// Record a completed (or sufficiently long) listen. `played_at` is epoch seconds.
@@ -559,21 +597,36 @@ mod tests {
     }
 
     #[test]
-    fn prune_missing_drops_only_unseen_tracks_in_folder() {
+    fn prune_missing_removes_only_confirmed_gone_tracks() {
         let (db, file) = temp_db("prune");
-        let keep_path = p("/m/a", "keep.mp3");
+        let root = std::env::temp_dir().join(format!("callatune-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // "mount" stands in for the empty mount point of an unmounted drive.
+        std::fs::create_dir_all(root.join("mount")).unwrap();
+        std::fs::write(root.join("keep.mp3"), b"x").unwrap();
+        std::fs::write(root.join("unreadable.mp3"), b"x").unwrap();
+        let folder = root.to_str().unwrap();
+        let keep = p(folder, "keep.mp3");
         db.upsert_tracks(&[
-            new_track(keep_path.clone()),
-            new_track(p("/m/a", "gone.mp3")),
+            new_track(keep.clone()),
+            new_track(p(folder, "unreadable.mp3")),
+            new_track(p(folder, "gone.mp3")),
+            new_track(p(folder, "deleted-album/1.mp3")),
+            new_track(p(folder, "mount/1.mp3")),
+            new_track(p(folder, "mount/album/2.mp3")),
             new_track(p("/m/other", "x.mp3")),
         ])
         .unwrap();
 
-        let keep: HashSet<&str> = [keep_path.as_str()].into_iter().collect();
-        assert_eq!(db.prune_missing("/m/a", &keep).unwrap(), 1);
-        assert_eq!(db.list_tracks().unwrap().len(), 2);
+        // Nothing read at all: remove nothing.
+        assert_eq!(db.prune_missing(folder, &HashSet::new()).unwrap(), (0, 6));
+
+        let seen: HashSet<&str> = [keep.as_str()].into_iter().collect();
+        assert_eq!(db.prune_missing(folder, &seen).unwrap(), (2, 3));
+        assert_eq!(db.list_tracks().unwrap().len(), 5);
         drop(db);
         let _ = std::fs::remove_file(file);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     fn track(path: &str, title: &str, artist: &str, album: &str, no: u32) -> NewTrack {

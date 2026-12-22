@@ -48,10 +48,44 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signs the files the in-app updater downloads.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: "CallaTune ${{ github.ref_name }}"
-          releaseBody: "See the assets below to download CallaTune for your platform."
+          releaseName: "CallaTune ${{ github.ref_name }} - Major Update"
+          releaseBody: |
+            CallaTune 0.1.1 is a major update: a round of Linux fixes, a built-in updater, and more.
+
+            Note for 0.1.0 users: that version has no updater, so download and install this one by hand. Later versions can be installed from inside the app.
+
+            New
+
+            - Updater: CallaTune checks GitHub for new versions and installs them when you choose Update Now.
+            - Settings has a Check for updates button and a switch to turn automatic checks off.
+            - Certifications: Gold, Platinum, Multi-Platinum and Diamond badges for the songs and albums you play most.
+            - Developer Mode, a hidden testing aid.
+
+            Linux
+
+            - Faster rendering, especially with NVIDIA graphics.
+            - The mini player can stay on top in the corner under Wayland.
+            - Left-clicking the tray icon opens the app.
+            - The desktop media widget shows the right position, and its volume, raise and quit controls work.
+            - "Open CallaTune" brings the window to the front.
+            - File pickers show files with uppercase extensions.
+
+            Library and playback
+
+            - Rescanning with an unmounted drive or an unreadable file no longer removes songs, play history or playlist entries.
+            - Opus files now play.
+            - Symlinked songs and folders are scanned.
+            - Playback recovers when the audio device is lost.
+            - Opening CallaTune again shows the running app instead of starting a second copy.
+
+            Text dragging
+
+            - With Spotify-style dragging turned off, selecting text no longer turns into a drag.
           releaseDraft: true
           prerelease: false
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} --config src-tauri/tauri.release.conf.json

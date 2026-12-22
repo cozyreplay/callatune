@@ -8,6 +8,7 @@ import { useDisplayTitle, useSettings } from "../lib/settings";
 import { beginDrag, isOverSelection, isOverText } from "../lib/textDrag";
 import ArtistNames from "./ArtistNames";
 import { AlbumLink, NavLink } from "./EntityLink";
+import InflatePlaysDialog from "./InflatePlaysDialog";
 import TrackContextMenu from "./TrackContextMenu";
 
 const ROW = 56;
@@ -62,6 +63,7 @@ export default function TrackTable({
   const listRef = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
   const [menu, setMenu] = useState<{ index: number; x: number; y: number } | null>(null);
+  const [inflating, setInflating] = useState<Track | null>(null);
   const [drag, setDrag] = useState<{ from: number; over: number } | null>(null);
 
   // Offset of the list from the top of the scrolled content (headers above it can change size).
@@ -159,7 +161,7 @@ export default function TrackTable({
               data-drag-label={dragLabel}
               onPointerDown={(e) => {
                 if (!onReorder || e.button !== 0) return;
-                // With normal selection, a press on text selects or drags it; elsewhere reorders.
+                // With normal selection, a press on text selects it; elsewhere reorders.
                 if (!dragText) {
                   const { clientX: x, clientY: y } = e;
                   if (isOverText(e.target as Element, x, y) || isOverSelection(x, y)) return;
@@ -259,8 +261,10 @@ export default function TrackTable({
           y={menu.y}
           onClose={() => setMenu(null)}
           onRemove={onRemove ? () => onRemove(menu.index) : undefined}
+          onInflate={() => setInflating(menuTrack)}
         />
       )}
+      {inflating && <InflatePlaysDialog track={inflating} onClose={() => setInflating(null)} />}
     </div>
   );
 }

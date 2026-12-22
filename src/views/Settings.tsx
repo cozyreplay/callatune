@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { clearLyricsCache, getLyricsCacheCount, type LibraryStats } from "../lib/api";
 import { EQ_BANDS, EQ_PRESETS, EQ_RANGE, bandLabel, presetOf } from "../lib/eq";
 import Slider from "../components/Slider";
+import { useUpdates } from "../lib/updates";
+import logo from "../assets/CallaTuneLogo.png";
 import { THEMES, modeKey, useSettings, type ThemeMode, type ArtistLayout, type CloseBehavior, type AppSettings } from "../lib/settings";
 
 interface Props {
@@ -16,6 +18,7 @@ export default function Settings({ stats, folderCount, onClear }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<"general" | "themes">("general");
+  const [devNotice, setDevNotice] = useState<string | null>(null);
   const empty = (stats?.tracks ?? 0) === 0 && folderCount === 0;
 
   const clear = async () => {
@@ -58,11 +61,13 @@ export default function Settings({ stats, folderCount, onClear }: Props) {
         <WindowCard />
         <SoundCard />
         <LyricsCard />
+        <CertificationsCard />
         <TextCard />
         <ArtistPagesCard />
         <ArtistSeparatorsCard />
         <GenreSeparatorsCard />
         <TitleTagsCard />
+        <UpdatesCard />
       </div>
 
       <section className="rounded-lg border border-red-900/60 bg-neutral-900/60 p-5">
@@ -86,6 +91,10 @@ export default function Settings({ stats, folderCount, onClear }: Props) {
         </button>
         {empty && <p className="mt-2 text-xs text-neutral-500">Your library is already empty.</p>}
       </section></>}
+
+      <DeveloperFooter onNotice={setDevNotice} />
+
+      {devNotice && <NoticeDialog message={devNotice} onClose={() => setDevNotice(null)} />}
 
       {confirming && (
         <ConfirmDialog
@@ -636,6 +645,97 @@ function LyricsCard() {
   );
 }
 
+function CertificationsCard() {
+  const { settings, update } = useSettings();
+  return (
+    <section className={CARD}>
+      <h3 className="text-lg font-bold">Certifications</h3>
+      <label className="mt-3 flex cursor-pointer items-start gap-3 text-sm">
+        <input
+          type="checkbox"
+          checked={settings.certifications}
+          onChange={(e) => void update("certifications", e.target.checked)}
+          className="mt-0.5 h-4 w-4 accent-green-500"
+        />
+        <span>
+          RIAA-style certifications
+          <span className="block text-xs text-neutral-400">
+            Songs go Gold at 25 plays, Platinum at 50, Multi-Platinum at 100 and Diamond at 500. Albums go Gold at
+            10 plays, Platinum at 50, Multi-Platinum at 100 and Diamond at 150, where an album play is every one of
+            its songs heard once. Badges appear in Your Charts and on song and album pages, counted over all time.
+          </span>
+        </span>
+      </label>
+      <label
+        className={`mt-4 flex items-start gap-3 text-sm ${settings.certifications ? "cursor-pointer" : "opacity-50"}`}
+      >
+        <input
+          type="checkbox"
+          checked={settings.certAccurate}
+          disabled={!settings.certifications}
+          onChange={(e) => void update("certAccurate", e.target.checked)}
+          className="mt-0.5 h-4 w-4 accent-green-500"
+        />
+        <span>
+          Accurate
+          <span className="block text-xs text-neutral-400">
+            Makes songs harder to certify: Gold at 50 plays, Platinum at 100, Multi-Platinum at 200 and Diamond at
+            1,000. Albums are unchanged.
+          </span>
+        </span>
+      </label>
+    </section>
+  );
+}
+
+function UpdatesCard() {
+  const { settings, update } = useSettings();
+  const { version, checking, status, checkNow, showExample } = useUpdates();
+  return (
+    <section className={CARD}>
+      <h3 className="text-lg font-bold">Updates</h3>
+      <p className="mt-1 text-sm text-neutral-400">{version ? `You have CallaTune ${version}.` : "CallaTune"}</p>
+      <label className="mt-3 flex cursor-pointer items-start gap-3 text-sm">
+        <input
+          type="checkbox"
+          checked={settings.autoUpdateCheck}
+          onChange={(e) => void update("autoUpdateCheck", e.target.checked)}
+          className="mt-0.5 h-4 w-4 accent-green-500"
+        />
+        <span>
+          Check for updates automatically
+          <span className="block text-xs text-neutral-400">
+            Asks GitHub for a new version when CallaTune starts and every few hours. Nothing is installed until you
+            choose to.
+          </span>
+        </span>
+      </label>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <button
+          onClick={() => void checkNow()}
+          disabled={checking}
+          className="rounded-full bg-white px-4 py-1.5 text-sm font-bold text-black hover:scale-105 disabled:opacity-40 disabled:hover:scale-100"
+        >
+          {checking ? "Checking…" : "Check for updates"}
+        </button>
+        {settings.developerMode && (
+          <button
+            onClick={showExample}
+            className="rounded-full border border-neutral-700 px-4 py-1.5 text-sm font-bold hover:bg-white/10"
+          >
+            Preview update popup
+          </button>
+        )}
+      </div>
+      {status && (
+        <p role="status" className="mt-3 text-sm text-neutral-300">
+          {status}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function TextCard() {
   const { settings, update } = useSettings();
   return (
@@ -652,7 +752,7 @@ function TextCard() {
           Spotify-style text dragging
           <span className="block text-xs text-neutral-400">
             Clicking and dragging text picks it up as a label that follows your cursor. Turn this off to select text
-            normally, then drag or copy the selection.
+            normally, then copy the selection.
           </span>
         </span>
       </label>
@@ -899,6 +999,73 @@ function ChipList({
         </button>
       </div>
       {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
+    </div>
+  );
+}
+
+/** The logo at the bottom of Settings: five quick presses toggle Developer Mode. */
+function DeveloperFooter({ onNotice }: { onNotice: (message: string) => void }) {
+  const { settings, update } = useSettings();
+  const presses = useRef({ count: 0, timer: 0 });
+  const on = settings.developerMode;
+
+  const press = () => {
+    const p = presses.current;
+    window.clearTimeout(p.timer);
+    p.count += 1;
+    if (p.count < 5) {
+      // Presses must follow each other; a pause starts the count over.
+      p.timer = window.setTimeout(() => (p.count = 0), 2000);
+      return;
+    }
+    p.count = 0;
+    const next = !on;
+    update("developerMode", next)
+      .then(() =>
+        onNotice(
+          next
+            ? "Developer Mode is now Enabled! Press the CallaTune Logo Five times to disable it."
+            : "Developer Mode is now Disabled. Press the CallaTune Logo Five times to enable it.",
+        ),
+      )
+      .catch(() => {});
+  };
+
+  return (
+    <footer className="mt-10 flex flex-col items-center gap-2">
+      <button onClick={press} aria-label="CallaTune" className="cursor-default select-none opacity-60">
+        <img src={logo} alt="" draggable={false} className="cert-logo h-6" />
+      </button>
+      {on && <p className="text-xs text-neutral-500">Developer Mode is on</p>}
+    </footer>
+  );
+}
+
+function NoticeDialog({ message, onClose }: { message: string; onClose: () => void }) {
+  const okRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => okRef.current?.focus(), []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div role="alertdialog" aria-modal="true" className="w-full max-w-md rounded-lg bg-neutral-800 p-6 shadow-2xl">
+        <p className="text-sm text-neutral-200">{message}</p>
+        <div className="mt-6 flex justify-end">
+          <button
+            ref={okRef}
+            onClick={onClose}
+            className="rounded-full bg-green-500 px-5 py-2 text-sm font-bold text-black hover:bg-green-400"
+          >
+            OK
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

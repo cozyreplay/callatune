@@ -10,6 +10,7 @@ import { NavProvider, useNav } from "./lib/nav";
 import { PlaylistsProvider, usePlaylists } from "./lib/playlists";
 import { SettingsProvider, useSettings } from "./lib/settings";
 import { useTextDrag } from "./lib/textDrag";
+import { UpdateProvider } from "./lib/updates";
 import { ScrollContext } from "./lib/scroll";
 import Home from "./views/Home";
 import Library from "./views/Library";
@@ -102,6 +103,7 @@ function Shell() {
       setMessage(
         `Added ${r.added} song${r.added === 1 ? "" : "s"}` +
           (r.removed ? `, removed ${r.removed} missing` : "") +
+          (r.kept ? `, kept ${r.kept} not found or unreadable (is the drive mounted?)` : "") +
           (r.skipped ? `, skipped ${r.skipped} unreadable file${r.skipped === 1 ? "" : "s"}` : "") +
           ".",
       );
@@ -189,7 +191,9 @@ function App() {
     <NavProvider>
       <SettingsProvider>
         <PlaylistsProvider>
-          <Shell />
+          <UpdateProvider>
+            <Shell />
+          </UpdateProvider>
         </PlaylistsProvider>
       </SettingsProvider>
     </NavProvider>

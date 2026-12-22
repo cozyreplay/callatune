@@ -12,6 +12,7 @@ import { useLoad } from "../lib/useLoad";
 import ZoomableCover from "../components/ZoomableCover";
 import ArtistNames from "../components/ArtistNames";
 import { AlbumLink } from "../components/EntityLink";
+import { CertBadge } from "../lib/certifications";
 import { useDisplayTitle } from "../lib/settings";
 import NotFound from "../components/NotFound";
 import PageHeader, { Dot } from "../components/PageHeader";
@@ -66,6 +67,7 @@ export default function Song({ id }: { id: number }) {
             )}
             <Dot />
             <span>{formatDuration(track.durationMs)}</span>
+            <CertBadge kind="song" plays={stats.playCount} />
           </>
         }
       />

@@ -4,7 +4,7 @@ use crate::db::{Charts, AlbumDetail, AlbumSummary, ArtistDetail, ArtistSummary, 
 use crate::{deezer, scanner};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[tauri::command]
 pub fn get_artists(db: State<'_, Arc<Db>>) -> Result<Vec<ArtistSummary>, String> {
@@ -43,6 +43,25 @@ pub fn get_track_file_info(db: State<'_, Arc<Db>>, id: i64) -> Result<Option<Fil
 #[tauri::command]
 pub fn get_track_stats(db: State<'_, Arc<Db>>, id: i64) -> Result<TrackStats, String> {
     db.track_stats(id).map_err(|e| e.to_string())
+}
+
+/// Developer mode: adds fake listens of a track (up to 100,000 at once).
+#[tauri::command]
+pub fn inflate_plays(app: AppHandle, db: State<'_, Arc<Db>>, track_id: i64, count: u32) -> Result<usize, String> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    if count == 0 || count > 100_000 {
+        return Err("Enter a number between 1 and 100,000.".into());
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let added = db.inflate_plays(track_id, count, now).map_err(|e| e.to_string())?;
+    let _ = app.emit("charts://changed", ());
+    let _ = app.emit("library-updated", ());
+    Ok(added)
+}
+
+#[tauri::command]
+pub fn get_album_plays(db: State<'_, Arc<Db>>, album: String, artist: String) -> Result<i64, String> {
+    db.album_plays(&album, &artist).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

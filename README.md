@@ -27,8 +27,33 @@ A fast, Spotify-style desktop music player for your **local** library. Built wit
 - Playlists (with import/export), artist pages, listening charts and stats
 - Synced lyrics (via [LRCLIB](https://lrclib.net)) and artist images (via [Deezer](https://developers.deezer.com/api))
 - Mini player and global shortcuts
+- Update checking with one-click install from GitHub releases
+- RIAA-style certifications for songs and albums based on your listening (see below)
 
-All library data stays on your machine in a local SQLite database. The only network requests are the optional lyrics and artist-image lookups.
+### Certifications
+
+Songs and albums earn Gold, Platinum, Multi-Platinum and Diamond badges as your play counts grow. Badges appear on song pages, album pages and cards, and the Charts view.
+
+| Tier           | Songs (Standard) | Songs (Accurate) | Albums |
+| -------------- | ---------------- | ---------------- | ------ |
+| Gold           | 25 plays         | 50 plays         | 10     |
+| Platinum       | 50 plays         | 100 plays        | 50     |
+| Multi-Platinum | 100 plays        | 200 plays        | 100    |
+| Diamond        | 500 plays        | 1000 plays       | 150    |
+
+- Counts are all-time listens and ignore the Charts date range.
+- Album plays are whole-album equivalents: each track listen counts as 1/(track count) of an album play.
+- Multi-Platinum is shown as "N× Platinum" in the tooltip (plays divided by the Platinum threshold).
+- In **Settings → Certifications** you can turn the system off or enable the stricter "Accurate" song thresholds. Album thresholds are the same in both modes.
+
+### Developer Mode
+
+A hidden testing aid, off by default. Open **Settings**, scroll to the CallaTune logo at the bottom and press it five times in a row (pauses of more than 2 seconds reset the count). A dialog confirms it is enabled; repeat the five presses to disable it. While on, "Developer Mode is on" appears under the logo.
+
+- **Inflate plays…** appears in a song's right-click menu. Enter 1 – 100,000 and that many full listens are added to the listening history, which makes it quick to try out certifications and Charts.
+- Inflated plays are real history rows (shown in Charts and counted toward certifications). They are not flagged as fake and can't be undone in the app.
+
+All library data stays on your machine in a local SQLite database. The only network requests are the optional lyrics and artist-image lookups, and the update check against GitHub (turn it off in **Settings → Updates**).
 
 ## Download
 
@@ -36,7 +61,7 @@ Installers for Windows, macOS and Linux are on the [Releases](../../releases) pa
 
 ## Build from source
 
-Requirements: [Node.js](https://nodejs.org) 20+, [Rust](https://rustup.rs) stable, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. On Linux you also need `libasound2-dev`.
+Requirements: [Node.js](https://nodejs.org) 20+, [Rust](https://rustup.rs) stable, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. [CMake](https://cmake.org) is also needed (it builds the Opus decoder). On Linux you also need `libasound2-dev` and `libdbus-1-dev`; `libgtk-layer-shell` is optional and lets the mini player stay on top under native Wayland.
 
 ```sh
 npm ci
@@ -49,10 +74,12 @@ npm run tauri build   # produce installers in src-tauri/target/release/bundle
 Bump the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, then push a tag:
 
 ```sh
-git tag v0.1.0 && git push origin v0.1.0
+git tag v0.1.1 && git push origin v0.1.1
 ```
 
-The `Release` workflow builds all platforms and attaches installers to a draft GitHub release.
+The `Release` workflow builds all platforms and attaches installers to a draft GitHub release. Publish the draft to offer it to users: the in-app updater only sees the latest published release, and only if its version is higher than the installed one. The popup's notes are the `releaseBody` in `.github/workflows/release.yml`, so edit that before tagging to describe what changed.
+
+The workflow needs the update signing key in the repository secret `TAURI_SIGNING_PRIVATE_KEY`, matching the public key in `src-tauri/tauri.conf.json`. Keep a backup of it: without it, installed copies can't be updated.
 
 ## License
 

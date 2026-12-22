@@ -28,6 +28,7 @@ export interface ScanSummary {
   skipped: number;
   /** Tracks dropped because their files are gone from the folder. */
   removed: number;
+  kept: number;
 }
 
 export interface Folder {
@@ -200,6 +201,8 @@ export type ChartRange = "week" | "month" | "year" | "all";
 export interface ChartTrack {
   track: Track;
   plays: number;
+  /** All-time listens (certifications ignore the chart range). */
+  totalPlays: number;
 }
 export interface ChartArtist {
   artist: ArtistSummary;
@@ -208,6 +211,8 @@ export interface ChartArtist {
 export interface ChartAlbum {
   album: AlbumSummary;
   plays: number;
+  /** All-time track listens on the album. */
+  totalPlays: number;
 }
 export interface Charts {
   tracks: ChartTrack[];
@@ -255,6 +260,12 @@ export interface ListeningStats {
 export const getListeningStats = (bounds: number[], prevStart: number) =>
   invoke<ListeningStats>("get_listening_stats", { bounds, prevStart });
 export const getTrackStats =(id: number) => invoke<TrackStats>("get_track_stats", { id });
+/** All-time track listens on an album. */
+export const getAlbumPlays = (album: string, artist: string) =>
+  invoke<number>("get_album_plays", { album, artist });
+/** Developer mode: adds fake listens of a track; resolves to how many were added. */
+export const inflatePlays = (trackId: number, count: number) =>
+  invoke<number>("inflate_plays", { trackId, count });
 export const searchLibrary = (query: string, limit?: number) =>
   invoke<SearchResults>("search_library", { query, limit });
 
@@ -342,11 +353,14 @@ export async function pickFolder(): Promise<string | null> {
   return typeof result === "string" ? result : null;
 }
 
+/** File filters are case-sensitive on Linux, so list the uppercase spellings too. */
+const anyCase = (...extensions: string[]) => [...extensions, ...extensions.map((e) => e.toUpperCase())];
+
 /** Opens a native picker for a playlist file; resolves to null if cancelled. */
 export async function pickPlaylistFile(): Promise<string | null> {
   const result = await open({
     multiple: false,
-    filters: [{ name: "Playlists", extensions: ["m3u8", "m3u", "pls"] }],
+    filters: [{ name: "Playlists", extensions: anyCase("m3u8", "m3u", "pls") }],
   });
   return typeof result === "string" ? result : null;
 }
@@ -354,14 +368,19 @@ export async function pickPlaylistFile(): Promise<string | null> {
 /** Opens a native save dialog for an exported playlist; resolves to null if cancelled. */
 export async function pickPlaylistSavePath(name: string): Promise<string | null> {
   const safe = name.replace(/[\\/:*?"<>|]/g, "_").trim() || "playlist";
-  return save({ defaultPath: `${safe}.m3u8`, filters: [{ name: "M3U8 playlist", extensions: ["m3u8"] }] });
+  const path = await save({
+    defaultPath: `${safe}.m3u8`,
+    filters: [{ name: "M3U8 playlist", extensions: anyCase("m3u8") }],
+  });
+  // The Linux dialog doesn't add the extension itself.
+  return path && !/\.m3u8?$/i.test(path) ? `${path}.m3u8` : path;
 }
 
 /** Opens a native image picker; resolves to null if cancelled. */
 export async function pickImage(): Promise<string | null> {
   const result = await open({
     multiple: false,
-    filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }],
+    filters: [{ name: "Images", extensions: anyCase("jpg", "jpeg", "png", "webp") }],
   });
   return typeof result === "string" ? result : null;
 }

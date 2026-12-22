@@ -20,6 +20,8 @@ pub struct ScanSummary {
     pub skipped: usize,
     /// Tracks dropped because their files no longer exist in the folder.
     pub removed: usize,
+    /// Tracks whose files were not found or not readable, left in the library to be safe.
+    pub kept: usize,
 }
 
 /// Scan `path` on a blocking thread (so the IPC thread is never held up), sync the DB with
@@ -39,10 +41,10 @@ async fn scan_and_sync(app: &AppHandle, db: &Arc<Db>, path: String) -> Result<Sc
     tauri::async_runtime::spawn_blocking(move || {
         let result = scanner::scan(&root, &art_dir);
         let added = db.upsert_tracks(&result.tracks).map_err(|e| e.to_string())?;
-        let keep: HashSet<&str> = result.tracks.iter().map(|t| t.path.as_str()).collect();
-        let removed = db.prune_missing(&path, &keep).map_err(|e| e.to_string())?;
+        let seen: HashSet<&str> = result.tracks.iter().map(|t| t.path.as_str()).collect();
+        let (removed, kept) = db.prune_missing(&path, &seen).map_err(|e| e.to_string())?;
         db.record_folder_scan(&path).map_err(|e| e.to_string())?;
-        Ok(ScanSummary { added, skipped: result.skipped, removed })
+        Ok(ScanSummary { added, skipped: result.skipped, removed, kept })
     })
     .await
     .map_err(|e| e.to_string())?

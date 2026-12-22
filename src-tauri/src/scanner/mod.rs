@@ -6,9 +6,10 @@ use lofty::config::ParseOptions;
 use lofty::file::{AudioFile, FileType, TaggedFileExt};
 use lofty::mp4::{Mp4Codec, Mp4File};
 use lofty::tag::{Accessor, ItemKey};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::BufReader;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 const EXTENSIONS: &[&str] = &["mp3", "flac", "m4a", "mp4", "aac", "ogg", "opus", "wav"];
@@ -26,17 +27,38 @@ pub fn scan(root: &Path, art_dir: &Path) -> ScanResult {
     let mut tracks = Vec::new();
     let mut skipped = 0;
 
-    for entry in WalkDir::new(root).into_iter().filter_map(Result::ok) {
-        let path = entry.path();
-        if !entry.file_type().is_file() || !is_audio(path) {
-            continue;
-        }
-        match read_track(path, art_dir) {
+    for path in audio_files(root) {
+        match read_track(&path, art_dir) {
             Some(t) => tracks.push(t),
             None => skipped += 1,
         }
     }
     ScanResult { tracks, skipped }
+}
+
+/// Every audio file under `root`, following symlinks. A file reachable by several paths is listed
+/// once, preferring the path that doesn't go through a link.
+fn audio_files(root: &Path) -> Vec<PathBuf> {
+    let real_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let mut found: Vec<(bool, PathBuf, PathBuf)> = WalkDir::new(root)
+        .follow_links(true)
+        .into_iter()
+        // Link loops and unreadable entries come back as errors and are left out.
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_file() && is_audio(e.path()))
+        .map(|e| {
+            let path = e.into_path();
+            let real = path.canonicalize().unwrap_or_else(|_| path.clone());
+            let direct = path.strip_prefix(root).is_ok_and(|rest| real_root.join(rest) == real);
+            (!direct, path, real)
+        })
+        .collect();
+    found.sort();
+    let mut seen = HashSet::new();
+    found
+        .into_iter()
+        .filter_map(|(_, path, real)| seen.insert(real).then_some(path))
+        .collect()
 }
 
 fn is_audio(path: &Path) -> bool {
@@ -47,6 +69,9 @@ fn is_audio(path: &Path) -> bool {
 }
 
 fn read_track(path: &Path, art_dir: &Path) -> Option<NewTrack> {
+    // The library stores paths as text. A name that isn't valid UTF-8 can't be stored without
+    // changing it, and then it wouldn't open, so such files are counted as skipped.
+    let stored_path = path.to_str()?;
     let tagged = lofty::read_from_path(path).ok()?;
     let duration_ms = tagged.properties().duration().as_millis() as u64;
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
@@ -69,7 +94,7 @@ fn read_track(path: &Path, art_dir: &Path) -> Option<NewTrack> {
         .unwrap_or_else(|| "Unknown Album".into());
 
     Some(NewTrack {
-        path: path.to_string_lossy().into_owned(),
+        path: stored_path.to_owned(),
         title,
         artist,
         album,
@@ -140,4 +165,35 @@ fn mp4_codec(path: &Path) -> Option<String> {
         _ => return None,
     };
     Some(name.to_string())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn follows_symlinks_without_duplicates_or_loops() {
+        let base = std::env::temp_dir().join(format!("callatune-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, outside) = (base.join("music"), base.join("outside"));
+        std::fs::create_dir_all(root.join("z-album")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(root.join("z-album/a.mp3"), b"x").unwrap();
+        std::fs::write(outside.join("b.mp3"), b"x").unwrap();
+        std::fs::write(outside.join("c.mp3"), b"x").unwrap();
+        symlink(outside.join("c.mp3"), root.join("c.mp3")).unwrap();
+        symlink(&outside, root.join("linked")).unwrap();
+        symlink(root.join("z-album"), root.join("a-shortcut")).unwrap();
+        symlink(&root, root.join("loop")).unwrap();
+        symlink(base.join("nowhere"), root.join("dangling")).unwrap();
+
+        // c.mp3 is outside the folder, so only one of its two links is listed.
+        let mut expected = vec![root.join("c.mp3"), root.join("linked/b.mp3"), root.join("z-album/a.mp3")];
+        let mut got = audio_files(&root);
+        got.sort();
+        expected.sort();
+        assert_eq!(got, expected);
+        let _ = std::fs::remove_dir_all(base);
+    }
 }

@@ -2,20 +2,31 @@ pub mod audio;
 pub mod commands;
 pub mod db;
 pub mod deezer;
+#[cfg(target_os = "linux")]
+mod linux;
 pub mod lrclib;
 pub mod media_controls;
 pub mod mini_player;
 pub mod playlist_io;
 pub mod scanner;
+#[cfg(target_os = "linux")]
+mod tray_linux;
 
 use std::sync::Arc;
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Display backend and graphics workarounds; must come before anything starts a thread.
+    #[cfg(target_os = "linux")]
+    linux::prepare_environment();
     tauri::Builder::default()
+        // Must be the first plugin. Launching the app again brings up the running one.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| mini_player::switch_to_main(app)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -47,6 +58,8 @@ pub fn run() {
             commands::library::get_album_detail,
             commands::library::get_track,
             commands::library::get_track_stats,
+            commands::library::get_album_plays,
+            commands::library::inflate_plays,
             commands::library::get_track_file_info,
             commands::library::set_artist_image,
             commands::library::clear_artist_image,

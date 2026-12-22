@@ -1,10 +1,11 @@
 /**
  * App-wide text dragging, in one of two modes (the "dragText" setting):
  * - on: text can't be selected; click-and-drag picks it up as a floating label, like Spotify.
- * - off: text selects normally, and a selection can then be dragged or copied.
+ * - off: text selects and copies as usual, but can't be dragged; dragging over a selection starts a
+ *   new one.
  *
  * Dragging is built on pointer events, not native drag and drop, so that we control the cursor and
- * where the label sits (a native drag adds system icons). Native drags are blocked.
+ * where the label sits (a native drag adds system icons). Native drags are blocked in both modes.
  * An element can set `data-drag-label` to choose what dragging it (or anything inside it) carries.
  */
 import { useEffect } from "react";
@@ -200,22 +201,17 @@ function spotifyDrag(): () => void {
   };
 }
 
-/**
- * Ordinary selection, plus dragging what is selected. Selecting text that sits on a button or link
- * must also not "click" it on release.
- */
+/** Ordinary selection. Selecting text that sits on a button or link must not "click" it on release. */
 function normalSelection(): () => void {
   let start = { x: 0, y: 0 };
   const onPointerDown = (e: PointerEvent) => {
     cancelCurrent?.();
     start = { x: e.clientX, y: e.clientY };
-    if (e.button !== 0 || e.pointerType !== "mouse" || e.shiftKey) return;
-    if (e.target instanceof Element && e.target.closest(NOT_DRAGGABLE)) return;
-    if (!isOverSelection(e.clientX, e.clientY)) return;
-    // Keep the highlight while it is being carried; a plain click still clears it.
-    e.preventDefault();
-    const selection = window.getSelection()!;
-    beginDrag(e, selection.toString(), { tap: () => selection.removeAllRanges() });
+    // A press on the selection would otherwise try to drag it instead of selecting afresh.
+    if (e.button !== 0 || e.shiftKey || !(e.target instanceof Element)) return;
+    if (!e.target.closest(NOT_DRAGGABLE) && isOverSelection(e.clientX, e.clientY)) {
+      window.getSelection()?.removeAllRanges();
+    }
   };
   const onClick = (e: MouseEvent) => {
     if (e.detail === 0) return; // keyboard activation

@@ -9,6 +9,7 @@ use souvlaki::{
 };
 use std::sync::mpsc::Sender;
 use std::time::Duration;
+use tauri::AppHandle;
 
 /// How far the OS "skip" buttons / arrow seeks jump when no amount is given.
 const SEEK_STEP: Duration = Duration::from_secs(10);
@@ -17,12 +18,15 @@ pub struct OsMedia {
     controls: MediaControls,
     /// Id of the track whose metadata is currently published.
     track_id: Option<i64>,
+    /// Volume last reported to the desktop (only Linux shows it).
+    #[cfg(all(unix, not(target_os = "macos")))]
+    volume: f32,
 }
 
 impl OsMedia {
     /// `hwnd` is the main window's handle (required on Windows, ignored elsewhere).
     /// Returns `None` if the platform integration is unavailable (e.g. no D-Bus session).
-    pub fn new(hwnd: Option<usize>, tx: Sender<AudioCmd>) -> Option<Self> {
+    pub fn new(app: AppHandle, hwnd: Option<usize>, tx: Sender<AudioCmd>) -> Option<Self> {
         let config = PlatformConfig {
             display_name: "CallaTune",
             dbus_name: "callatune",
@@ -46,12 +50,31 @@ impl OsMedia {
                     }
                     MediaControlEvent::SeekBy(dir, by) => AudioCmd::SeekBy(signed(dir, by)),
                     MediaControlEvent::Seek(dir) => AudioCmd::SeekBy(signed(dir, SEEK_STEP)),
+                    MediaControlEvent::SetVolume(v) => AudioCmd::OsVolume(v as f32),
+                    MediaControlEvent::Raise => return crate::mini_player::switch_to_main(&app),
+                    MediaControlEvent::Quit => return app.exit(0),
                     _ => return,
                 };
                 let _ = tx.send(cmd);
             })
             .ok()?;
-        Some(Self { controls, track_id: None })
+        Some(Self {
+            controls,
+            track_id: None,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            volume: 1.0,
+        })
+    }
+
+    /// Tell the desktop the volume, if it changed.
+    pub fn set_volume(&mut self, volume: f32) {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if volume != self.volume {
+            self.volume = volume;
+            let _ = self.controls.set_volume(f64::from(volume));
+        }
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        let _ = volume;
     }
 
     /// Publish the current track (if it changed) and playback status/position.

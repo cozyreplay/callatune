@@ -97,6 +97,8 @@ export function PlaybackProvider({
         listen<{ positionMs: number; seekSeq: number }>("playback://progress", (e) =>
           receivePosition(e.payload),
         ),
+        // Volume changed from the desktop's media widget: remember it like one set here.
+        listen<number>("playback://volume", (e) => localStorage.setItem(VOLUME_KEY, String(e.payload))),
         listen<QueueSnapshot>("queue://changed", (e) => setQueue(e.payload)),
         listen<PlaybackErrorEvent>("playback://error", (e) => {
           setError(e.payload.message);

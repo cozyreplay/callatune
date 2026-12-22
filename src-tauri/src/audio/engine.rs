@@ -7,12 +7,13 @@ use super::fade::{Fade, FadeCtl};
 use super::gapless::{Gate, Gated};
 use super::queue::{Queue, QueueSnapshot, Repeat};
 use crate::db::{Db, Track};
+use super::source::AudioSource;
 use crate::media_controls::OsMedia;
-use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
+use rodio::stream::DeviceSinkError;
+use rodio::{CpalError, CpalErrorKind, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
+use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::fs::File;
-use std::io::BufReader;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
@@ -42,11 +43,15 @@ const MIN_CROSSFADE: Duration = Duration::from_millis(100);
 /// Settings key holding the saved session (queue, current track, position) as JSON.
 const SESSION_KEY: &str = "session.state";
 const SESSION_SAVE_EVERY: Duration = Duration::from_secs(5);
+/// How often the desktop's media widget is told the position during playback.
+const OS_POSITION_EVERY: Duration = Duration::from_secs(1);
 
 pub const EVT_STATE: &str = "playback://state";
 pub const EVT_PROGRESS: &str = "playback://progress";
 pub const EVT_QUEUE: &str = "queue://changed";
 pub const EVT_ERROR: &str = "playback://error";
+/// The volume was changed from outside the app, so the UI should remember it.
+pub const EVT_VOLUME: &str = "playback://volume";
 
 pub enum AudioCmd {
     /// Replace the queue with these track ids and start at `start` (index into `ids`).
@@ -61,6 +66,8 @@ pub enum AudioCmd {
     /// `seq` is echoed back in state and progress events, so the UI can drop stale positions.
     Seek { position_ms: u64, seq: u64 },
     SetVolume(f32),
+    /// Volume set from the desktop's media widget.
+    OsVolume(f32),
     Next,
     Prev,
     QueueAdd(Vec<i64>),
@@ -135,9 +142,28 @@ struct Shared {
     queue: QueueSnapshot,
 }
 
-fn open_source(path: &str) -> Result<Decoder<BufReader<File>>, String> {
-    let file = File::open(path).map_err(|e| e.to_string())?;
-    Decoder::try_from(file).map_err(|e| e.to_string())
+/// Opens the default output, raising `lost` if the device later stops working.
+fn open_sink(lost: Arc<AtomicBool>) -> Result<MixerDeviceSink, DeviceSinkError> {
+    let on_error = move |e: CpalError| {
+        eprintln!("audio stream error: {e}");
+        if matches!(
+            e.kind(),
+            CpalErrorKind::DeviceNotAvailable
+                | CpalErrorKind::StreamInvalidated
+                | CpalErrorKind::HostUnavailable
+                | CpalErrorKind::BackendError
+        ) {
+            lost.store(true, Ordering::Relaxed);
+        }
+    };
+    DeviceSinkBuilder::from_default_device()
+        .and_then(|b| b.with_error_callback(on_error).open_sink_or_fallback())
+        // Last resort: any other device that will open.
+        .or_else(|_| DeviceSinkBuilder::open_default_sink())
+}
+
+fn open_source(path: &str) -> Result<AudioSource, String> {
+    AudioSource::open(path)
 }
 
 /// Opens a file already positioned at `target`; also returns where it really landed.
@@ -145,7 +171,7 @@ fn open_source(path: &str) -> Result<Decoder<BufReader<File>>, String> {
 /// Seeking a fresh decoder here, rather than calling `Player::try_seek`, keeps the slow part off
 /// the audio callback, leaves playback untouched if the seek fails, and can't hang this thread
 /// when the playing source ends mid-request.
-fn open_at(path: &str, target: Duration) -> Result<(Decoder<BufReader<File>>, Duration), String> {
+fn open_at(path: &str, target: Duration) -> Result<(AudioSource, Duration), String> {
     let mut source = open_source(path)?;
     let target = match source.total_duration() {
         Some(total) => target.min(total.saturating_sub(SEEK_END_MARGIN)),
@@ -173,7 +199,7 @@ impl AudioHandle {
             .name("audio".into())
             .spawn(move || {
                 let mut engine = Engine::new(app, db, thread_shared);
-                engine.os = OsMedia::new(hwnd, os_tx);
+                engine.os = OsMedia::new(engine.app.clone(), hwnd, os_tx);
                 engine.run(rx)
             })
             .expect("failed to spawn audio thread");
@@ -208,6 +234,8 @@ struct Engine {
     shared: Arc<Mutex<Shared>>,
     // Must be created on this thread (the cpal stream is not Send); opened lazily.
     sink: Option<MixerDeviceSink>,
+    /// Set by the current sink's error callback when its device stops working.
+    sink_lost: Arc<AtomicBool>,
     player: Option<Player>,
     /// Fade-out control for the source in `player`.
     fade_ctl: FadeCtl,
@@ -232,6 +260,7 @@ struct Engine {
     prev_restart_after: Duration,
     listen_threshold: Duration,
     os: Option<OsMedia>,
+    last_os_update: Instant,
     last_session: String,
     last_session_save: Instant,
 }
@@ -253,6 +282,7 @@ impl Engine {
             db,
             shared,
             sink: None,
+            sink_lost: Arc::default(),
             player: None,
             fade_ctl: FadeCtl::default(),
             fading: None,
@@ -273,6 +303,7 @@ impl Engine {
             prev_restart_after: Duration::from_secs(DEFAULT_PREV_RESTART_SECS),
             listen_threshold: Duration::from_secs(DEFAULT_LISTEN_SECS),
             os: None,
+            last_os_update: Instant::now(),
             last_session: String::new(),
             last_session_save: Instant::now(),
         };
@@ -459,6 +490,10 @@ impl Engine {
                 }
                 self.publish_state();
             }
+            AudioCmd::OsVolume(v) => {
+                self.handle(AudioCmd::SetVolume(v));
+                let _ = self.app.emit(EVT_VOLUME, self.volume);
+            }
             AudioCmd::Next => {
                 self.end_session();
                 if self.queue.next(false).is_some() {
@@ -572,13 +607,13 @@ impl Engine {
 
     /// Plays `source`, which begins `offset` into the current track. Needs an open sink. Replaces
     /// everything playing, including a track still fading out.
-    fn start_player(&mut self, source: Decoder<BufReader<File>>, offset: Duration) {
+    fn start_player(&mut self, source: AudioSource, offset: Duration) {
         self.fading = None;
         self.launch(source, offset, Duration::ZERO);
     }
 
     /// Starts a new player for `source`, fading in over `fade_in`, and makes it the current one.
-    fn launch(&mut self, source: Decoder<BufReader<File>>, offset: Duration, fade_in: Duration) {
+    fn launch(&mut self, source: AudioSource, offset: Duration, fade_in: Duration) {
         let Some(sink) = &self.sink else { return };
         let ctl = FadeCtl::default();
         let source = Fade::new(Dsp::new(source, self.dsp.clone()), ctl.clone(), fade_in);
@@ -615,6 +650,7 @@ impl Engine {
             self.listened += now - self.last_tick;
         }
         self.last_tick = now;
+        self.recover_lost_sink();
         self.sync_gapless();
         if self.fading.as_ref().is_some_and(|p| p.empty()) {
             self.fading = None;
@@ -631,6 +667,9 @@ impl Engine {
             self.on_track_end();
         } else {
             self.emit_progress(self.position_ms());
+            if self.last_os_update.elapsed() >= OS_POSITION_EVERY {
+                self.update_os_position();
+            }
             if !self.start_crossfade() {
                 self.preload_next();
             }
@@ -801,10 +840,12 @@ impl Engine {
         if self.sink.is_some() {
             return true;
         }
-        match DeviceSinkBuilder::open_default_sink() {
+        let lost = Arc::new(AtomicBool::new(false));
+        match open_sink(lost.clone()) {
             Ok(mut sink) => {
                 sink.log_on_drop(false);
                 self.sink = Some(sink);
+                self.sink_lost = lost;
                 true
             }
             Err(e) => {
@@ -814,6 +855,40 @@ impl Engine {
                 );
                 false
             }
+        }
+    }
+
+    /// Replace an output whose device stopped working. The track comes back paused where it was,
+    /// so audio never starts by itself on a different device.
+    fn recover_lost_sink(&mut self) {
+        if !self.sink_lost.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        let position = self.position();
+        let listened = self.listened;
+        let was_active = self.player.is_some() && self.status != Status::Stopped;
+        self.player = None;
+        self.fading = None;
+        self.preload = Preload::None;
+        self.sink = None;
+        if !was_active {
+            return;
+        }
+        self.status = Status::Paused;
+        self.seek(position);
+        self.listened = listened;
+        if self.player.is_none() {
+            // No device to move to yet; pressing play will try again.
+            self.status = Status::Stopped;
+            self.publish_state();
+        } else {
+            let _ = self.app.emit(
+                EVT_ERROR,
+                PlaybackError {
+                    track_id: None,
+                    message: "Audio device lost. Press play to continue.".into(),
+                },
+            );
         }
     }
 
@@ -875,9 +950,19 @@ impl Engine {
                 Status::Paused => Some(false),
                 Status::Stopped => None,
             };
+            os.set_volume(state.volume);
             os.update(state.track.as_ref(), playing, state.position_ms);
+            self.last_os_update = Instant::now();
         }
         let _ = self.app.emit(EVT_STATE, state);
+    }
+
+    fn update_os_position(&mut self) {
+        let position = self.position_ms();
+        if let Some(os) = &mut self.os {
+            os.update(self.queue.current_track(), Some(true), position);
+        }
+        self.last_os_update = Instant::now();
     }
 
     fn publish_queue(&self) {

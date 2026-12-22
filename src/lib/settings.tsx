@@ -105,6 +105,14 @@ export interface AppSettings {
   cacheLyrics: boolean;
   /** Follow the song line by line when timed lyrics exist. */
   syncedLyrics: boolean;
+  /** RIAA-style Gold/Platinum/Diamond badges on songs and albums you play a lot. */
+  certifications: boolean;
+  /** Stricter song thresholds (50 / 100 / 200 / 1,000 plays instead of 25 / 50 / 100 / 500). */
+  certAccurate: boolean;
+  /** Unlocked by pressing the logo at the bottom of Settings five times; shows developer tools. */
+  developerMode: boolean;
+  /** Look for a new version on GitHub at launch and every few hours. */
+  autoUpdateCheck: boolean;
   /** Time window shown in Your Charts. */
   chartRange: ChartRange;
   /** Playback speed multiplier, 0.5–2 (pitch changes with it). */
@@ -159,6 +167,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   dragText: true,
   cacheLyrics: false,
   syncedLyrics: true,
+  certifications: true,
+  certAccurate: false,
+  developerMode: false,
+  autoUpdateCheck: true,
   chartRange: "month",
   playbackSpeed: 1,
   prevRestartSeconds: 3,
@@ -228,6 +240,10 @@ function fromRaw(raw: Record<string, string>): AppSettings {
     dragText: raw.dragText !== "false",
     cacheLyrics: raw.cacheLyrics === "true",
     syncedLyrics: raw.syncedLyrics !== "false",
+    certifications: raw.certifications !== "false",
+    certAccurate: raw.certAccurate === "true",
+    developerMode: raw.developerMode === "true",
+    autoUpdateCheck: raw.autoUpdateCheck !== "false",
     playbackSpeed: num(raw.playbackSpeed, 1, 0.5, 2),
     prevRestartSeconds: Math.round(num(raw.prevRestartSeconds, 3, 0, 60)),
     listenThresholdSeconds: Math.round(num(raw.listenThresholdSeconds, 30, 1, 240)),

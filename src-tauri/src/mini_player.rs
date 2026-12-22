@@ -3,6 +3,8 @@
 
 use crate::audio::{AudioCmd, AudioHandle, Status};
 use crate::db::Db;
+#[cfg(target_os = "linux")]
+use crate::{linux, tray_linux};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -87,7 +89,67 @@ fn build_mini(app: &AppHandle, prefs: &Prefs) -> tauri::Result<WebviewWindow> {
         let y = (m.position().y as f64 + m.size().height as f64) / s - HEIGHT - 64.0;
         builder = builder.position(x.max(0.0), y.max(0.0));
     }
-    builder.build()
+    let window = builder.build()?;
+    #[cfg(target_os = "linux")]
+    setup_layer_shell(&window, prefs.always_on_top);
+    Ok(window)
+}
+
+/// Marks a mini window that is a layer surface.
+#[cfg(target_os = "linux")]
+struct LayerMini;
+
+/// On Wayland, makes the (still hidden) mini window a layer surface, the only kind that can stay
+/// on top in a corner. Returns once it is done, so a following `show` finds it ready.
+#[cfg(target_os = "linux")]
+fn setup_layer_shell(window: &WebviewWindow, on_top: bool) {
+    use gtk::glib::translate::ToGlibPtr;
+    use gtk::prelude::*;
+
+    let (done, wait) = std::sync::mpsc::channel();
+    let target = window.clone();
+    let queued = window.run_on_main_thread(move || {
+        let wayland = gtk::gdk::Display::default().is_some_and(|d| d.type_().name() == "GdkWaylandDisplay");
+        if wayland && linux::layer_shell_usable() {
+            if let Ok(gtk_window) = target.gtk_window() {
+                if gtk_window.is_realized() {
+                    gtk_window.unrealize();
+                }
+                // A layer surface takes its size from the widget.
+                gtk_window.set_size_request(WIDTH as i32, HEIGHT as i32);
+                let raw: *mut gtk::ffi::GtkWindow = gtk_window.upcast_ref::<gtk::Window>().to_glib_none().0;
+                // SAFETY: the window is alive, unrealized, and this is the GTK thread.
+                unsafe {
+                    linux::make_layer_window(raw.cast(), c"callatune-mini");
+                    linux::set_on_top(raw.cast(), on_top);
+                }
+                target.app_handle().manage(LayerMini);
+            }
+        }
+        let _ = done.send(());
+    });
+    if queued.is_ok() {
+        let _ = wait.recv();
+    }
+}
+
+/// Applies the "always on top" setting to a layer-surface mini window.
+#[cfg(target_os = "linux")]
+fn update_layer(window: &WebviewWindow, on_top: bool) {
+    use gtk::glib::translate::ToGlibPtr;
+    use gtk::prelude::*;
+
+    if window.app_handle().try_state::<LayerMini>().is_none() {
+        return;
+    }
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        if let Ok(gtk_window) = target.gtk_window() {
+            let raw: *mut gtk::ffi::GtkWindow = gtk_window.upcast_ref::<gtk::Window>().to_glib_none().0;
+            // SAFETY: this window was set up as a layer surface, and this is the GTK thread.
+            unsafe { linux::set_on_top(raw.cast(), on_top) };
+        }
+    });
 }
 
 /// Shows the mini player (creating it on first use). Runs off the event thread: creating a
@@ -124,6 +186,18 @@ pub fn show_main(app: &AppHandle) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+        // On Linux the window isn't visible the moment `show` returns, and a focus request for a
+        // hidden or minimized window is dropped. Ask again once it has appeared.
+        #[cfg(target_os = "linux")]
+        std::thread::spawn(move || {
+            for _ in 0..20 {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+                if w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true) {
+                    break;
+                }
+            }
+            let _ = w.set_focus();
+        });
     }
 }
 
@@ -151,9 +225,15 @@ pub fn apply_settings(app: &AppHandle) {
     if let Some(items) = app.try_state::<TrayItems>() {
         let _ = items.mini.set_enabled(prefs.enabled);
     }
+    #[cfg(target_os = "linux")]
+    if let Some(tray) = app.try_state::<ksni::blocking::Handle<tray_linux::LinuxTray>>() {
+        tray_linux::set_mini_enabled(&tray, prefs.enabled);
+    }
     match app.get_webview_window(MINI) {
         Some(w) => {
             let _ = w.set_always_on_top(prefs.always_on_top);
+            #[cfg(target_os = "linux")]
+            update_layer(&w, prefs.always_on_top);
             if !prefs.enabled {
                 let _ = w.hide();
             }
@@ -215,6 +295,29 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     }
 }
 
+/// A choice from the tray, by menu item id.
+fn on_tray_action(app: &AppHandle, id: &str) {
+    let send = |cmd: AudioCmd| {
+        if let Some(a) = app.try_state::<AudioHandle>() {
+            a.send(cmd);
+        }
+    };
+    match id {
+        "open" => switch_to_main(app),
+        "mini" => {
+            let _ = switch_to_mini(app);
+        }
+        "play" => {
+            let playing = app.try_state::<AudioHandle>().is_some_and(|a| a.state().status == Status::Playing);
+            send(if playing { AudioCmd::Pause } else { AudioCmd::Resume });
+        }
+        "prev" => send(AudioCmd::Prev),
+        "next" => send(AudioCmd::Next),
+        "quit" => app.exit(0),
+        _ => {}
+    }
+}
+
 /// Tray menu items that need updating after setup.
 pub struct TrayItems {
     mini: MenuItem<Wry>,
@@ -222,8 +325,28 @@ pub struct TrayItems {
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let prefs = Prefs::load(app);
+    setup_tray(app, prefs.enabled)?;
+
+    // Create the (hidden) mini window now so it appears instantly later.
+    if prefs.enabled {
+        build_mini(app, &prefs)?;
+    }
+    Ok(())
+}
+
+fn setup_tray(app: &AppHandle, mini_enabled: bool) -> tauri::Result<()> {
+    // Linux uses its own tray so that left click works; the one below is the fallback.
+    #[cfg(target_os = "linux")]
+    {
+        let icon = app.default_window_icon().map(|i| (i.rgba(), i.width(), i.height()));
+        let handle = app.clone();
+        if let Some(tray) = tray_linux::spawn(icon, mini_enabled, move |id| on_tray_action(&handle, id)) {
+            app.manage(tray);
+            return Ok(());
+        }
+    }
     let open = MenuItem::with_id(app, "open", "Open CallaTune", true, None::<&str>)?;
-    let mini = MenuItem::with_id(app, "mini", "Mini Player", prefs.enabled, None::<&str>)?;
+    let mini = MenuItem::with_id(app, "mini", "Mini Player", mini_enabled, None::<&str>)?;
     let play = MenuItem::with_id(app, "play", "Play / Pause", true, None::<&str>)?;
     let prev = MenuItem::with_id(app, "prev", "Previous", true, None::<&str>)?;
     let next = MenuItem::with_id(app, "next", "Next", true, None::<&str>)?;
@@ -236,29 +359,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .tooltip("CallaTune")
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "open" => switch_to_main(app),
-            "mini" => {
-                let _ = switch_to_mini(app);
-            }
-            "play" => {
-                if let Some(a) = app.try_state::<AudioHandle>() {
-                    a.send(if a.state().status == Status::Playing { AudioCmd::Pause } else { AudioCmd::Resume });
-                }
-            }
-            "prev" => {
-                if let Some(a) = app.try_state::<AudioHandle>() {
-                    a.send(AudioCmd::Prev);
-                }
-            }
-            "next" => {
-                if let Some(a) = app.try_state::<AudioHandle>() {
-                    a.send(AudioCmd::Next);
-                }
-            }
-            "quit" => app.exit(0),
-            _ => {}
-        })
+        .on_menu_event(|app, event| on_tray_action(app, event.id.as_ref()))
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
                 switch_to_main(tray.app_handle());
@@ -269,10 +370,5 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     }
     tray.build(app)?;
     app.manage(TrayItems { mini });
-
-    // Create the (hidden) mini window now so it appears instantly later.
-    if prefs.enabled {
-        build_mini(app, &prefs)?;
-    }
     Ok(())
 }

@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { formatTotalDuration, getCharts, type ChartRange } from "../lib/api";
 import { useNav } from "../lib/nav";
 import { usePlayback } from "../lib/playback";
+import { CertBadge } from "../lib/certifications";
 import { useDisplayTitle, useSettings } from "../lib/settings";
 import { useLoad } from "../lib/useLoad";
 import AlbumCard, { CARD_GRID } from "../components/AlbumCard";
@@ -118,7 +119,10 @@ export default function Charts() {
                       </div>
                     </div>
                   </div>
-                  <span className="text-sm tabular-nums text-neutral-400">{plays(c.plays)}</span>
+                  <div className="flex items-center gap-3">
+                    <CertBadge kind="song" plays={c.totalPlays} />
+                    <span className="text-sm tabular-nums text-neutral-400">{plays(c.plays)}</span>
+                  </div>
                 </li>
               );
             })}
@@ -142,6 +146,7 @@ export default function Charts() {
                 key={`${c.album.album}\u0000${c.album.artist}`}
                 album={c.album}
                 detail={`#${i + 1} • ${plays(c.plays)}`}
+                totalPlays={c.totalPlays}
               />
             ))}
           </div>

@@ -37,7 +37,7 @@ export default function TopBar() {
   }, []);
 
   return (
-    <div className="sticky top-0 z-20 flex h-16 items-center gap-3 bg-neutral-900/90 px-6 backdrop-blur">
+    <div className="sticky top-0 z-20 flex h-16 items-center gap-3 bg-neutral-900 px-6">
       <button onClick={back} disabled={!canBack} aria-label="Back" className={`${arrow} disabled:opacity-40 enabled:hover:bg-black`}>
         ‹
       </button>
